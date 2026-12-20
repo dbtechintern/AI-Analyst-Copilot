@@ -115,8 +115,8 @@ def fetch_stock_data(ticker: str, period: str = "1y") -> tuple:
         
         return (data, stock_info), None
         
-    except Exception as e:
-        return None, f"Error fetching data: {str(e)}"
+    except Exception:
+        return None, "The market data provider could not complete the request. Try again later."
 
 
 # ============================================================
@@ -231,10 +231,9 @@ def calculate_all_metrics(data: pd.DataFrame) -> dict:
 # AI EXPLANATION GENERATOR
 # ============================================================
 
-def generate_ai_explanation(ticker: str, metrics: dict, stock_info: dict) -> str:
+def generate_ai_explanation(ticker: str, metrics: dict, stock_info: dict, *, api_key=None) -> tuple:
     """Generate AI explanation using GPT or fallback."""
     
-    api_key = os.getenv("OPENAI_API_KEY")
     s = metrics['summary']
     
     if api_key:
@@ -249,13 +248,13 @@ Sector: {stock_info.get('sector', 'N/A')}
 
 Current Metrics:
 - Price: ${s['current_price']:.2f}
-- 1-Year Return: {s['cumulative_return']:.1f}%
+- Selected-period return: {s['cumulative_return']:.1f}%
 - Volatility: {s['volatility']:.1f}%
 - Sharpe Ratio: {s['sharpe_ratio']:.2f}
 - RSI: {s['rsi']:.1f} ({s['rsi_signal']})
 - MACD Signal: {s['macd_signal']}
 - Overall Trend: {s['trend']}
-- 52-Week Range: ${s['low_52w']:.2f} - ${s['high_52w']:.2f}
+- Selected-period closing range: ${s['low_52w']:.2f} - ${s['high_52w']:.2f}
 
 Provide a clear, jargon-free analysis in about 150 words covering:
 1. How the stock has performed
@@ -271,21 +270,22 @@ End with a reminder this is educational, not financial advice."""
                 max_tokens=350,
                 temperature=0.7
             )
-            return response.choices[0].message.content
-            
-        except Exception as e:
-            pass  # Fall through to fallback
+            content = response.choices[0].message.content
+            if content and content.strip():
+                return content, True
+        except Exception:
+            pass  # Keep the rule-based explanation available if the provider fails.
     
     # Fallback explanation
     lines = [f"**Analysis for {stock_info.get('name', ticker)}**\n"]
     
     # Performance
     if s['cumulative_return'] > 20:
-        lines.append(f"This stock has shown strong performance, gaining {s['cumulative_return']:.1f}% over the past year.")
+        lines.append(f"This stock has shown strong performance, gaining {s['cumulative_return']:.1f}% over the selected period.")
     elif s['cumulative_return'] > 0:
-        lines.append(f"This stock has shown positive returns of {s['cumulative_return']:.1f}% over the past year.")
+        lines.append(f"This stock has shown positive returns of {s['cumulative_return']:.1f}% over the selected period.")
     else:
-        lines.append(f"This stock has declined {abs(s['cumulative_return']):.1f}% over the past year.")
+        lines.append(f"This stock has declined {abs(s['cumulative_return']):.1f}% over the selected period.")
     
     # Volatility
     if s['volatility'] > 35:
@@ -316,7 +316,7 @@ End with a reminder this is educational, not financial advice."""
     
     lines.append("\n*Note: This is for educational purposes only, not financial advice.*")
     
-    return " ".join(lines)
+    return " ".join(lines), False
 
 
 # ============================================================
@@ -512,6 +512,7 @@ def main():
         )
         
         analyze_btn = st.button("🔍 Analyse", type="primary", use_container_width=True)
+        demo_btn = st.button("Try synthetic demo", use_container_width=True)
         
         st.markdown("---")
         
@@ -538,7 +539,12 @@ def main():
     
     # Main content based on page selection
     if page == "📊 Stock Analysis":
-        render_analysis_page(ticker_input, period, analyze_btn)
+        if demo_btn:
+            st.session_state["analysis_request"] = ("DEMO", "1y", True)
+        elif analyze_btn:
+            st.session_state["analysis_request"] = (ticker_input, period, False)
+        request = st.session_state.get("analysis_request")
+        render_analysis_page(*(request or ("", period, False)))
     elif page == "📈 Compare Stocks":
         render_compare_page()
     elif page == "📚 Learn":
@@ -547,16 +553,36 @@ def main():
         render_settings_page()
 
 
-def render_analysis_page(ticker: str, period: str, analyze: bool):
+def demo_stock_data():
+    """Create a reproducible fictional OHLCV series without network access."""
+    rng = np.random.default_rng(42)
+    dates = pd.bdate_range(end="2025-12-31", periods=252)
+    close = 100 + np.cumsum(rng.normal(0.12, 1.3, len(dates)))
+    opening = close + rng.normal(0, 0.75, len(dates))
+    return pd.DataFrame({
+        "Open": opening,
+        "High": np.maximum(opening, close) + 0.65,
+        "Low": np.minimum(opening, close) - 0.65,
+        "Close": close,
+        "Volume": rng.integers(500_000, 1_500_000, len(dates)),
+    }, index=dates)
+
+
+def render_analysis_page(ticker: str, period: str, demo: bool):
     """Render the main stock analysis page."""
     
     st.markdown('<h1 class="main-header">Stock Analysis Dashboard</h1>', unsafe_allow_html=True)
     st.markdown('<p class="sub-header">AI-powered analysis for informed investment decisions</p>', unsafe_allow_html=True)
     
-    if analyze and ticker:
-        with st.spinner(f"Analysing {ticker}..."):
-            result, error = fetch_stock_data(ticker, period)
-        
+    if ticker:
+        if demo:
+            result = demo_stock_data(), {"name": "Fictional sample", "sector": "Synthetic dataset"}
+            error = None
+            st.info("Synthetic demonstration. The prices are fictional and this mode makes no API calls.")
+        else:
+            with st.spinner(f"Analysing {ticker}..."):
+                result, error = fetch_stock_data(ticker, period)
+
         if error:
             st.error(f"❌ {error}")
             st.info("💡 Try entering a valid stock ticker like AAPL, GOOGL, MSFT, etc.")
@@ -602,7 +628,7 @@ def render_analysis_page(ticker: str, period: str, analyze: bool):
             st.metric("MACD", f"{s['macd_signal'].title()} {macd_color}",
                      help="Moving Average Convergence Divergence momentum indicator")
         with col8:
-            st.metric("52W Range", f"${s['low_52w']:.0f} - ${s['high_52w']:.0f}")
+            st.metric("Closing range", f"${s['low_52w']:.0f} - ${s['high_52w']:.0f}")
         
         st.markdown("---")
         
@@ -673,12 +699,23 @@ def render_analysis_page(ticker: str, period: str, analyze: bool):
         with tab4:
             st.markdown("### 🤖 AI-Powered Analysis")
             
-            with st.spinner("Generating AI analysis..."):
-                explanation = generate_ai_explanation(ticker, metrics, stock_info)
-            
-            st.info(explanation)
-            
-            # Company description if available
+            api_key = None if demo else st.session_state.get("openai_key") or os.getenv("OPENAI_API_KEY")
+            analysis_id = (ticker, period, demo, str(data.index[-1]), s["current_price"])
+            stored = st.session_state.get("model_explanation")
+            if api_key and st.button("Generate AI explanation"):
+                with st.spinner("Generating explanation…"):
+                    explanation = generate_ai_explanation(ticker, metrics, stock_info, api_key=api_key)
+                st.session_state["model_explanation"] = (analysis_id, explanation)
+                stored = st.session_state["model_explanation"]
+            if api_key and stored and stored[0] == analysis_id:
+                explanation, used_model = stored[1]
+                if not used_model:
+                    st.warning("AI explanation unavailable. Showing the rule-based explanation.")
+            else:
+                explanation, _ = generate_ai_explanation(ticker, metrics, stock_info)
+                st.caption("Rule-based explanation")
+            st.markdown(explanation)
+
             if stock_info.get('description'):
                 with st.expander("📋 About the Company"):
                     st.write(stock_info['description'])
@@ -896,17 +933,19 @@ def render_settings_page():
     
     st.markdown("### API Configuration")
     
-    api_key = st.text_input(
-        "OpenAI API Key",
-        type="password",
-        placeholder="sk-...",
-        help="Enter your OpenAI API key for enhanced AI explanations"
-    )
-    
-    if api_key:
-        os.environ["OPENAI_API_KEY"] = api_key
-        st.success("✅ API key saved for this session")
-    
+    with st.form("openai_settings", clear_on_submit=True):
+        api_key = st.text_input("OpenAI API key", type="password")
+        if st.form_submit_button("Save key") and api_key.strip():
+            st.session_state["openai_key"] = api_key.strip()
+            st.session_state.pop("model_explanation", None)
+    if st.button("Clear session key"):
+        st.session_state.pop("openai_key", None)
+        st.session_state.pop("model_explanation", None)
+    if st.session_state.get("openai_key"):
+        st.caption("An API key is configured for this browser session.")
+    elif os.getenv("OPENAI_API_KEY"):
+        st.caption("The server's configured API key is available.")
+
     st.markdown("""
     ---
     ### About This Tool

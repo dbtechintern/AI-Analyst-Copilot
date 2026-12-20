@@ -3,7 +3,10 @@ Unit tests for the AI Analyst Copilot
 Run with: python3 -m pytest test_app.py -v
 """
 
+from types import SimpleNamespace
+
 import pytest
+import yfinance
 import pandas as pd
 import numpy as np
 
@@ -37,17 +40,26 @@ def sample_stock_data():
 
 # DATA FETCHER TESTS
 
-def test_fetch_valid_ticker():
-    """Test that a valid ticker returns data successfully."""
-    data = fetch_stock_data("AAPL", "1mo")
+def test_fetch_valid_ticker(monkeypatch, sample_stock_data):
+    """Verify ticker normalisation and history request against an offline provider."""
+    def ticker(symbol):
+        assert symbol == "AAPL"
+        def history(period):
+            assert period == "1mo"
+            return sample_stock_data
+        return SimpleNamespace(history=history)
+
+    monkeypatch.setattr(yfinance, "Ticker", ticker)
+    data = fetch_stock_data(" aapl ", "1mo")
     assert data is not None
     assert len(data) > 0
     assert 'Close' in data.columns
 
 
-def test_fetch_invalid_ticker():
-    """Test that an invalid ticker raises StockDataError."""
-    with pytest.raises(StockDataError):
+def test_fetch_invalid_ticker(monkeypatch):
+    """Verify that an empty provider result raises StockDataError."""
+    monkeypatch.setattr(yfinance, "Ticker", lambda symbol: SimpleNamespace(history=lambda period: pd.DataFrame()))
+    with pytest.raises(StockDataError, match="No data found"):
         fetch_stock_data("XYZ123INVALID", "1mo")
 
 
@@ -75,7 +87,8 @@ def test_metrics_contains_volatility(sample_stock_data):
     """Test that metrics contains volatility information."""
     result = calculate_all_metrics(sample_stock_data)
     # Check for volatility somewhere in the result
-    assert 'volatility' in str(result).lower() or 'returns' in result
+    expected = sample_stock_data["Close"].pct_change().dropna().std() * np.sqrt(252)
+    assert result["volatility"]["annualized_volatility"] == pytest.approx(expected)
 
 
 def test_metrics_contains_rsi(sample_stock_data):
@@ -119,3 +132,33 @@ def test_bollinger_has_band_width(sample_stock_data):
     """Test that Bollinger has a band width value."""
     result = calculate_all_metrics(sample_stock_data)
     assert 'band_width' in result['bollinger']
+
+
+
+def test_synthetic_demo_keeps_analysis_visible_on_chart_toggle(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setenv("OPENAI_API_KEY", "unused-test-value")
+    app = AppTest.from_file("app_v2.py").run()
+    next(button for button in app.button if button.label == "Try synthetic demo").click().run()
+    assert not app.exception
+    assert any("no API calls" in notice.value for notice in app.info)
+    assert not any(button.label == "Generate AI explanation" for button in app.button)
+    next(box for box in app.checkbox if box.label == "Show Bollinger Bands").check().run()
+    assert not app.exception
+    assert any("no API calls" in notice.value for notice in app.info)
+
+
+def test_browser_api_key_is_session_scoped(monkeypatch):
+    import os
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    app = AppTest.from_file("app_v2.py").run()
+    app.radio[0].set_value("⚙️ Settings").run()
+    next(field for field in app.text_input if field.label == "OpenAI API key").input("session-fixture")
+    next(button for button in app.button if button.label == "Save key").click().run()
+    assert app.session_state["openai_key"] == "session-fixture"
+    assert "OPENAI_API_KEY" not in os.environ
+    next(button for button in app.button if button.label == "Clear session key").click().run()
+    assert "openai_key" not in app.session_state
