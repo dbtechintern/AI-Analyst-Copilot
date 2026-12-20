@@ -1,53 +1,59 @@
 # AI Analyst Copilot
 
-Final-year dissertation project: an AI-driven decision support system for financial market analysis, built to help beginner investors understand stock data through plain-English, AI-generated explanations rather than raw numbers.
+AI Analyst Copilot is the Streamlit prototype I built for my BSc Computing dissertation at the University of Portsmouth. It helps a beginner interpret stock-market indicators by placing plain-English explanations beside the underlying calculations and charts.
+
+![Streamlit analysis screen showing fictional prices and computed indicators](docs/synthetic-dashboard.webp)
+
+The screenshot shows the real application running the offline synthetic demo.
 
 ## What it does
 
-- Fetches live stock data (Yahoo Finance) for any ticker
-- Calculates technical indicators: RSI, MACD, Bollinger Bands, moving averages (20/50/200-day), volatility, Sharpe ratio
-- Uses GPT to turn those metrics into plain-English explanations of what's happening with a stock and why
-- Compares up to 4 stocks side by side on price performance and key metrics
-- Includes an in-app "Learn" section explaining each indicator for users new to investing
-- Exports metrics as CSV
-- Includes a disclaimer throughout: educational tool only, not financial advice
+- Retrieves historical market bars from Yahoo Finance through `yfinance` when using a live ticker.
+- Calculates returns, annualised volatility, Sharpe ratio, moving averages, RSI, MACD and Bollinger Bands with pandas and NumPy.
+- Visualises those indicators in Plotly and lets you compare the normalised prices of up to four tickers.
+- Provides a rule-based explanation and optionally prompts GPT-4o mini to explain performance, momentum and volatility. The user starts model generation explicitly.
+- Includes an indicator guide and downloads for the price data and metric summary.
 
-## Tech stack
+## System design
 
-- **Python** — core language
-- **Streamlit** — web interface
-- **yfinance** — market data
-- **OpenAI GPT** — natural-language explanations of technical analysis
-- **Plotly** — interactive charts
-- **Pandas / NumPy** — data processing and metric calculations
-- **Pytest** — unit and integration testing
-
-## Project structure
-
-```
-├── app_v2.py           # Streamlit front-end: pages, charts, UI
-├── ai_analyst.py        # Core logic: data fetching, metric calculations, AI explanation generation
-├── test_app.py          # Unit and integration tests (pytest)
-└── requirements.txt      # Dependencies
+```mermaid
+flowchart LR
+    A[Yahoo Finance history] --> C[pandas and NumPy indicators]
+    B[Synthetic OHLCV demo] --> C
+    C --> D[Streamlit and Plotly]
+    C --> E[Rule-based explanation]
+    C --> F[Optional GPT prompt for live ticker]
+    E --> D
+    F --> D
+    C --> G[CSV export]
 ```
 
-## Running it locally
+`app_v2.py` is the Streamlit entry point. `AI_analyst.py` contains separate analytical functions from the dissertation implementation. `test_app.py` exercises the backend and the Streamlit interface.
+
+## Run locally
 
 ```bash
-pip install -r requirements.txt
-streamlit run app_v2.py
+git clone https://github.com/dbtechintern/AI-Analyst-Copilot.git
+cd AI-Analyst-Copilot
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m streamlit run app_v2.py --server.address 127.0.0.1
 ```
 
-You'll need an OpenAI API key (entered in-app under Settings) to enable the AI-generated explanations.
+Choose **Try synthetic demo** to load deterministic fictional prices without a Yahoo Finance request, an API key or model spend. Toggle Bollinger Bands or open the explanation tab and download a CSV.
 
-## Testing
+For a live look-up, enter a ticker and choose a time period. For optional model use, enter your API key in **Settings** and select **Generate AI explanation** on the analysis page. Settings keeps the key in browser-session state and offers a clear button. A local server can also read `OPENAI_API_KEY` from its environment. The model request sends the ticker, basic company metadata and calculated metrics to OpenAI.
 
-The project includes unit tests for data fetching (valid/invalid/empty ticker handling) and integration tests confirming the full metrics pipeline (returns, volatility, RSI, MACD, Bollinger Bands, moving averages) produces correctly structured output.
+## Verification
 
 ```bash
-python -m pytest test_app.py -v
+python -m pytest -q
 ```
 
-## Background
+The audit build passed 15 offline tests. Tests cover mocked market-data retrieval, indicator calculations, synthetic analysis across Streamlit reruns, and session-scoped API keys. A browser check exercised the offline demo, the Bollinger Bands toggle and the rule-based explanation. No paid model requests were used for this verification.
 
-Built as part of a BSc Computing dissertation, focused on how AI can support (not replace) human financial decision-making by making technical analysis genuinely understandable rather than just accurate. This is not intended to be used as-is for real trading decisions, it's an educational and academic project.
+## Limitations
+
+Live Yahoo Finance availability varies. Annualisation assumes 252 trading days, and the Sharpe ratio assumes a 5% risk-free rate. Some indicators need more observations than a short period supplies. Model commentary can contain unsupported interpretations. Compare explanations with the displayed inputs and charts. The dissertation evaluated the implementation through functional and system checks without human participants. This local prototype is for financial education.
